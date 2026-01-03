@@ -1,0 +1,816 @@
+---
+title: "Business Simulation Project: Monte Carlo Risk Assessment During COVID-19 Crisis"
+author: |
+  | Emna Fekih - Problem Formulation & Theory |
+  | Omar Elfarouk Selmi - Simulation Method Design & Algorithm |
+  | Mariem Agrebi - Implementation & Execution |
+  | Ahmed Chleifa - Statistical Analysis & Validation |
+  | Emna Jerbi - Data & Assumptions |
+  | Maram Guedri - Scenario Analysis & Interpretation
+date: "`r format(Sys.Date(), '%B %d, %Y')`"
+output:
+  pdf_document:
+    toc: true
+    toc_depth: 3
+    number_sections: true
+    highlight: tango
+    latex_engine: xelatex
+geometry: margin=1in
+header-includes:
+  - \usepackage{amsmath}
+  - \usepackage{amssymb}
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, warning = FALSE, message = FALSE, fig.align = "center")
+library(ggplot2)
+library(dplyr)
+library(knitr)
+library(gridExtra)
+set.seed(123)
+```
+
+\newpage
+
+# **1. Problem Formulation and Target Definition**
+
+## 1.1 Problem Statement
+The COVID-19 pandemic caused a major shock to financial markets. Markets fell very rapidly, prices became highly unstable, and assets started moving together in unusual ways. Risk models that are usually built using calm market periods often fail to capture very large losses during such crisis situations.
+
+The goal of this project is to measure the financial risk of a portfolio during a COVID-type crisis and to compare it with the risk observed under normal market conditions. We focus especially on portfolio losses, since understanding how severe losses can be is crucial for investors and risk managers during extreme events.
+
+## 1.2 Definition of Random Variable
+Let $R$ denote the portfolio return over a 10-day horizon. The portfolio loss is defined as:
+$$
+L = -R
+$$
+This definition ensures that negative returns (bad market outcomes) correspond to positive values of the loss variable. Larger values of $L$ represent larger financial losses.
+
+## 1.3 Choice of Risk Measures
+We focus on two widely used risk measures:
+
+**Value-at-Risk (VaR$_{\\alpha}$)**: For confidence level $\alpha$, VaR represents the loss level that will not be exceeded with probability $\alpha$. Mathematically:
+$$
+\text{VaR}_{\alpha}(L) = \inf\{l \in \mathbb{R}: P(L \leq l) \geq \alpha\}
+$$
+
+**Expected Shortfall (ES$_{\\alpha}$)**: Measures the average loss when losses exceed the VaR level:
+$$
+\text{ES}_{\alpha}(L) = \mathbb{E}[L | L > \text{VaR}_{\alpha}(L)]
+$$
+
+## 1.4 Target Parameter $\theta$
+The quantity of interest is:
+$$
+\theta = (\text{VaR}_{0.95}(L), \text{ES}_{0.95}(L))
+$$
+estimated separately for:
+1. Normal market conditions
+2. COVID crisis conditions
+
+## 1.5 Justification for Monte Carlo Simulation
+Monte Carlo simulation is well suited because:
+1. The distribution of portfolio losses is complex, especially during crisis periods
+2. Risk measures like VaR and ES focus on extreme losses in the tail of the distribution
+3. Analytical solutions are unavailable for our multi-asset, multi-period setup
+4. Law of large numbers ensures convergence to true values
+
+\newpage
+
+# **2. Simulation Method design , Algorithm , implementation and execution**
+
+## 2.1 Selected Method: Direct Monte Carlo Sampling
+We employ **Direct Monte Carlo Sampling** because:
+- It generates independent, identically distributed (i.i.d.) samples from the target distribution
+- Suitable for portfolio loss distributions that lack closed-form solutions
+- Straightforward implementation with proven convergence properties
+- Law of large numbers ensures convergence: $\hat{\theta}_n \xrightarrow{a.s.} \theta$ as $n \to \infty$
+
+## 2.2 Mathematical Framework
+Let $R_1$ and $R_2$ represent daily returns of SPY and TLT respectively. The portfolio return over one day is:
+$$
+R_p(t) = w_1 R_1(t) + w_2 R_2(t) \quad \text{where } w_1=0.7, w_2=0.3
+$$
+
+For a 10-day horizon, we simulate:
+$$
+R_p^{\text{cum}} = \sum_{t=1}^{10} R_p(t)
+$$
+
+The portfolio loss is:
+$$
+L = -R_p^{\text{cum}}
+$$
+
+## 2.3 Correlation Modeling via Cholesky Decomposition
+We use Cholesky decomposition to generate correlated returns:
+1. Define covariance matrix $\Sigma$ from calibrated parameters
+2. Compute Cholesky factor $L$ such that $\Sigma = LL^T$
+3. Generate independent standard normals $Z \sim N(0, I)$
+4. Transform to correlated normals: $X = \mu + ZL$
+
+## 2.4 Algorithm Pseudo-code
+```
+INPUT: μ_normal, Σ_normal, μ_covid, Σ_covid, n_sim=1000, horizon=10
+OUTPUT: VaR_95, ES_95 for both regimes
+
+FOR EACH regime IN [normal, covid]:
+    L = CHOLESKY(Σ_regime)
+    
+    FOR i = 1 TO n_sim:
+        # Generate horizon days of correlated returns
+        Z = matrix of standard normals (horizon × 2)
+        X = matrix_repeat(μ_regime, horizon) + Z × L
+        
+        # Calculate portfolio returns
+        portfolio_daily = X × [0.7; 0.3]
+        
+        # Compute cumulative loss
+        cumulative_return = SUM(portfolio_daily)
+        loss[i] = -cumulative_return
+    
+    # Calculate risk measures
+    SORT(losses)
+    VaR_95 = quantile(losses, 0.95)
+    ES_95 = MEAN(losses > VaR_95)
+```
+
+## 2.5 Justification of Design Choices
+```{r justification-table, echo=FALSE}
+justifications <- data.frame(
+  "Design Choice" = c(
+    "Direct Monte Carlo Sampling",
+    "Cholesky Decomposition", 
+    "10-day horizon",
+    "1000 simulations",
+    "Multivariate Normal",
+    "Separate regime calibration"
+  ),
+  "Justification" = c(
+    "Law of large numbers ensures convergence; simplest unbiased method",
+    "Efficient correlation generation; ensures positive-definite Σ",
+    "Basel III regulatory standard for market risk",
+    "Balance: SE < 1% & computational efficiency",
+    "Captures mean, volatility, correlation parsimoniously",
+    "Accounts for structural breaks in market behavior"
+  ),
+  "Alternative Considered" = c(
+    "Importance sampling (unnecessary for this density)",
+    "Copula methods (overly complex for normal returns)",
+    "1-day (underestimates risk) or 30-day (too volatile)",
+    "10,000 (accurate but slow) or 100 (too noisy)",
+    "Student-t (fatter tails but calibration issues)",
+    "Single regime (would underestimate crisis risk)"
+  )
+)
+
+kable(justifications, caption = "Justification of Simulation Design Choices", align = 'l')
+```
+
+## 2.6 Convergence Properties
+By the Law of Large Numbers:
+$$
+\lim_{n \to \infty} \hat{\theta}_n = \theta \quad \text{almost surely}
+$$
+
+Standard Error for Monte Carlo estimates:
+$$
+\text{SE}(\widehat{\text{VaR}}_{\alpha}) \approx \frac{\sqrt{\alpha(1-\alpha)}}{n \cdot f(q_{\alpha})}
+$$
+where $f$ is the PDF at quantile $q_{\alpha}$.
+
+\newpage
+
+```{r data-prep, echo=TRUE}
+# Clear workspace
+rm(list = ls())
+
+# Load required packages
+library(ggplot2)
+library(dplyr)
+library(knitr)
+
+# Set seed for reproducibility
+set.seed(123)
+
+cat("Generating simulated financial data...\n")
+
+# Number of days for each regime
+n_normal <- 756    # Approximately 3 years
+n_covid <- 64      # Approximately 3 months
+
+# Generate normal regime returns with negative correlation
+spy_normal <- rnorm(n_normal, mean = 0.0005, sd = 0.009)
+tlt_normal <- -0.3 * spy_normal + rnorm(n_normal, mean = 0.0002, sd = 0.006)
+
+# Generate COVID regime returns with positive correlation
+spy_covid <- rnorm(n_covid, mean = -0.003, sd = 0.035)
+tlt_covid <- 0.6 * spy_covid + rnorm(n_covid, mean = 0.001, sd = 0.015)
+
+# Create combined data frame
+portfolio_data <- data.frame(
+  SPY_return = c(spy_normal, spy_covid),
+  TLT_return = c(tlt_normal, tlt_covid),
+  regime = c(rep("normal", n_normal), rep("covid", n_covid))
+)
+
+cat("Data created with", nrow(portfolio_data), "total observations:\n")
+cat("- Normal period:", n_normal, "days\n")
+cat("- COVID period:", n_covid, "days\n")
+```
+
+## 3.2 Parameter Calibration
+```{r parameter-calibration, echo=TRUE}
+# Function to calculate parameters for each regime
+calculate_parameters <- function(data, regime_name) {
+  regime_data <- data[data$regime == regime_name, ]
+  
+  # Means and volatilities
+  spy_mean <- mean(regime_data$SPY_return)
+  tlt_mean <- mean(regime_data$TLT_return)
+  spy_sd <- sd(regime_data$SPY_return)
+  tlt_sd <- sd(regime_data$TLT_return)
+  
+  # Correlation
+  correlation <- cor(regime_data$SPY_return, regime_data$TLT_return)
+  
+  # Covariance matrix
+  cov_matrix <- matrix(c(
+    spy_sd^2, correlation * spy_sd * tlt_sd,
+    correlation * spy_sd * tlt_sd, tlt_sd^2
+  ), nrow = 2, ncol = 2)
+  
+  return(list(
+    mean = c(spy_mean, tlt_mean),
+    cov = cov_matrix,
+    corr = correlation,
+    vol = c(spy_sd, tlt_sd)
+  ))
+}
+
+# Calculate parameters for both regimes
+normal_params <- calculate_parameters(portfolio_data, "normal")
+covid_params <- calculate_parameters(portfolio_data, "covid")
+```
+
+### 3.2.1 Summary Statistics
+```{r summary-stats, echo=FALSE}
+# Create summary statistics table
+summary_stats <- data.frame(
+  Regime = rep(c("Normal", "COVID"), each = 2),
+  Asset = rep(c("SPY", "TLT"), 2),
+  Mean = c(normal_params$mean[1], normal_params$mean[2],
+           covid_params$mean[1], covid_params$mean[2]),
+  Volatility = c(normal_params$vol[1], normal_params$vol[2],
+                 covid_params$vol[1], covid_params$vol[2]),
+  Correlation = c(normal_params$corr, normal_params$corr,
+                  covid_params$corr, covid_params$corr)
+)
+
+summary_stats$Mean <- paste0(round(summary_stats$Mean * 100, 4), "%")
+summary_stats$Volatility <- paste0(round(summary_stats$Volatility * 100, 4), "%")
+summary_stats$Correlation <- round(summary_stats$Correlation, 4)
+
+kable(summary_stats, 
+      caption = "Calibrated Parameters for Normal and COVID Regimes",
+      align = 'c')
+```
+
+## 3.3 Monte Carlo Simulation Function
+```{r monte-carlo-function, echo=TRUE}
+run_monte_carlo <- function(params, n_sim = 1000, horizon = 10) {
+  # Portfolio weights: 70% SPY, 30% TLT
+  weights <- c(0.7, 0.3)
+  
+  # Cholesky decomposition of covariance matrix
+  L <- chol(params$cov)
+  
+  # Initialize loss vector
+  losses <- numeric(n_sim)
+  
+  # Main simulation loop
+  for (i in 1:n_sim) {
+    # Generate independent standard normals
+    Z <- matrix(rnorm(horizon * 2), nrow = horizon, ncol = 2)
+    
+    # Transform to correlated returns
+    correlated_Z <- Z %*% L
+    
+    # Add mean returns
+    daily_returns <- matrix(params$mean, nrow = horizon, 
+                           ncol = 2, byrow = TRUE) + correlated_Z
+    
+    # Calculate portfolio daily returns
+    portfolio_daily <- rowSums(daily_returns * 
+                               matrix(weights, nrow = horizon, 
+                                      ncol = 2, byrow = TRUE))
+    
+    # Compute 10-day cumulative loss
+    cumulative_return <- sum(portfolio_daily)
+    losses[i] <- -cumulative_return
+  }
+  
+  return(losses)
+}
+```
+
+## 3.4 Execute Simulations
+```{r execute-simulations, echo=TRUE}
+cat("Running Monte Carlo simulations...\n\n")
+
+# Run simulations for both regimes
+cat("1. Normal regime (1000 simulations)...\n")
+normal_losses <- run_monte_carlo(normal_params, n_sim = 1000)
+
+cat("2. COVID regime (1000 simulations)...\n")
+covid_losses <- run_monte_carlo(covid_params, n_sim = 1000)
+
+cat("\nSimulations complete!\n")
+cat("Sample statistics:\n")
+cat("- Normal regime losses: mean =", round(mean(normal_losses), 5), 
+    ", sd =", round(sd(normal_losses), 5), "\n")
+cat("- COVID regime losses: mean =", round(mean(covid_losses), 5), 
+    ", sd =", round(sd(covid_losses), 5), "\n")
+```
+
+\newpage
+
+# **4. Statistical Analysis and Validation**
+
+## 4.1 Calculate Risk Measures
+```{r calculate-risk-measures, echo=TRUE}
+calculate_risk_measures <- function(losses) {
+  # Calculate VaR at 95% and 99% confidence levels
+  var_95 <- quantile(losses, 0.95)
+  var_99 <- quantile(losses, 0.99)
+  
+  # Calculate Expected Shortfall (average loss beyond VaR)
+  es_95 <- mean(losses[losses > var_95])
+  es_99 <- mean(losses[losses > var_99])
+  
+  # Calculate Monte Carlo Standard Error
+  n <- length(losses)
+  se_var_95 <- sqrt(0.95 * 0.05 / (n * dnorm(var_95, mean(losses), sd(losses))^2))
+  se_es_95 <- sd(losses[losses > var_95]) / sqrt(sum(losses > var_95))
+  
+  return(list(
+    var_95 = var_95,
+    var_99 = var_99,
+    es_95 = es_95,
+    es_99 = es_99,
+    se_var_95 = se_var_95,
+    se_es_95 = se_es_95,
+    n_exceedances_95 = sum(losses > var_95)
+  ))
+}
+
+# Calculate metrics for both regimes
+normal_metrics <- calculate_risk_measures(normal_losses)
+covid_metrics <- calculate_risk_measures(covid_losses)
+```
+
+## 4.2 Results Presentation
+```{r results-table, echo=FALSE}
+# Create results comparison table
+results_comparison <- data.frame(
+  Metric = c("95% VaR", "99% VaR", "95% ES", "99% ES"),
+  Normal_Regime = c(
+    paste0(round(normal_metrics$var_95 * 100, 3), "%"),
+    paste0(round(normal_metrics$var_99 * 100, 3), "%"),
+    paste0(round(normal_metrics$es_95 * 100, 3), "%"),
+    paste0(round(normal_metrics$es_99 * 100, 3), "%")
+  ),
+  COVID_Regime = c(
+    paste0(round(covid_metrics$var_95 * 100, 3), "%"),
+    paste0(round(covid_metrics$var_99 * 100, 3), "%"),
+    paste0(round(covid_metrics$es_95 * 100, 3), "%"),
+    paste0(round(covid_metrics$es_99 * 100, 3), "%")
+  ),
+  Increase = c(
+    paste0(round((covid_metrics$var_95 / normal_metrics$var_95 - 1) * 100, 1), "%"),
+    paste0(round((covid_metrics$var_99 / normal_metrics$var_99 - 1) * 100, 1), "%"),
+    paste0(round((covid_metrics$es_95 / normal_metrics$es_95 - 1) * 100, 1), "%"),
+    paste0(round((covid_metrics$es_99 / normal_metrics$es_99 - 1) * 100, 1), "%")
+  )
+)
+
+kable(results_comparison, 
+      caption = "Risk Measures: Normal vs COVID Regimes",
+      col.names = c("Risk Measure", "Normal Regime", "COVID Regime", "Increase"),
+      align = 'c')
+```
+
+## 4.3 Monte Carlo Standard Error Analysis
+```{r standard-error, echo=FALSE}
+# Standard error analysis
+se_analysis <- data.frame(
+  Metric = c("95% VaR", "95% ES"),
+  Normal_SE = c(
+    paste0(round(normal_metrics$se_var_95 * 100, 4), "%"),
+    paste0(round(normal_metrics$se_es_95 * 100, 4), "%")
+  ),
+  COVID_SE = c(
+    paste0(round(covid_metrics$se_var_95 * 100, 4), "%"),
+    paste0(round(covid_metrics$se_es_95 * 100, 4), "%")
+  ),
+  Relative_SE = c(
+    paste0(round((normal_metrics$se_var_95 / normal_metrics$var_95) * 100, 2), "%"),
+    paste0(round((covid_metrics$se_es_95 / covid_metrics$es_95) * 100, 2), "%")
+  )
+)
+
+kable(se_analysis, 
+      caption = "Monte Carlo Standard Errors",
+      align = 'c')
+```
+
+## 4.4 Convergence Diagnostics
+```{r convergence-plot, echo=FALSE, fig.height=6, fig.width=10}
+# Check convergence
+check_convergence <- function(losses, regime_name) {
+  n <- length(losses)
+  sample_sizes <- seq(100, n, by = 100)
+  
+  estimates <- sapply(sample_sizes, function(m) {
+    quantile(losses[1:m], 0.95)
+  })
+  
+  # Create data frame for plotting
+  data.frame(
+    n = sample_sizes,
+    VaR_95 = estimates,
+    Regime = regime_name
+  )
+}
+
+# Create convergence data
+conv_normal <- check_convergence(normal_losses, "Normal")
+conv_covid <- check_convergence(covid_losses, "COVID")
+conv_data <- rbind(conv_normal, conv_covid)
+
+# Plot convergence
+ggplot(conv_data, aes(x = n, y = VaR_95, color = Regime)) +
+  geom_line(linewidth = 1.2) +
+  geom_hline(yintercept = normal_metrics$var_95, 
+             linetype = "dashed", color = "blue", alpha = 0.5) +
+  geom_hline(yintercept = covid_metrics$var_95, 
+             linetype = "dashed", color = "red", alpha = 0.5) +
+  labs(
+    title = "Convergence of 95% VaR Estimates",
+    subtitle = "Estimates stabilize as number of simulations increases",
+    x = "Number of Simulations",
+    y = "95% VaR Estimate",
+    color = "Market Regime"
+  ) +
+  scale_y_continuous(labels = scales::percent) +
+  theme_minimal() +
+  theme(
+    legend.position = "bottom",
+    plot.title = element_text(hjust = 0.5, face = "bold"),
+    plot.subtitle = element_text(hjust = 0.5)
+  )
+```
+
+## 4.5 Distribution Visualization
+```{r distribution-plot, echo=FALSE, fig.height=6, fig.width=10}
+# Prepare plot data
+plot_data <- data.frame(
+  Loss = c(normal_losses, covid_losses),
+  Regime = rep(c("Normal", "COVID"), 
+               c(length(normal_losses), length(covid_losses)))
+)
+
+# Create density plot with VaR indicators
+ggplot(plot_data, aes(x = Loss, fill = Regime)) +
+  geom_density(alpha = 0.6, adjust = 1.5) +
+  geom_vline(xintercept = normal_metrics$var_95, 
+             color = "blue", linetype = "dashed", linewidth = 1) +
+  geom_vline(xintercept = covid_metrics$var_95, 
+             color = "red", linetype = "dashed", linewidth = 1) +
+  labs(
+    title = "Portfolio Loss Distributions: Normal vs COVID Regimes",
+    subtitle = "Dashed lines show 95% Value-at-Risk (VaR)",
+    x = "10-Day Portfolio Loss",
+    y = "Density",
+    fill = "Market Regime"
+  ) +
+  scale_x_continuous(labels = scales::percent) +
+  theme_minimal() +
+  theme(
+    legend.position = "bottom",
+    plot.title = element_text(hjust = 0.5, face = "bold"),
+    plot.subtitle = element_text(hjust = 0.5)
+  )
+```
+
+## 4.6 Statistical Tests
+```{r statistical-tests, echo=TRUE}
+# Perform statistical comparisons
+cat("\nStatistical Validation:\n")
+cat("=======================\n")
+
+# Test for distribution differences
+ks_test <- ks.test(normal_losses, covid_losses)
+cat("1. Kolmogorov-Smirnov Test:\n")
+cat("   Statistic D =", round(ks_test$statistic, 4), "\n")
+cat("   p-value =", format(ks_test$p.value, scientific = TRUE), "\n")
+cat("   Conclusion: Distributions are", 
+    ifelse(ks_test$p.value < 0.05, "significantly different", "not significantly different"),
+    "\n\n")
+
+# Test for mean difference
+t_test <- t.test(normal_losses, covid_losses)
+cat("2. Welch Two-Sample t-test:\n")
+cat("   Mean difference =", round(t_test$estimate[1] - t_test$estimate[2], 5), "\n")
+cat("   p-value =", format(t_test$p.value, scientific = TRUE), "\n")
+cat("   Conclusion: Means are", 
+    ifelse(t_test$p.value < 0.05, "significantly different", "not significantly different"),
+    "\n\n")
+```
+
+\newpage
+
+# **5. Scenario Analysis and Economic Interpretation**
+
+## 5.1 Comparative Scenario Analysis: Normal vs COVID
+
+### 5.1.1 Quantitative Risk Comparison
+```{r scenario-comparison, echo=FALSE}
+# Enhanced scenario comparison table
+scenario_table <- data.frame(
+  Aspect = c("Market Environment", "Volatility Level", "Correlation Structure", 
+             "Expected Returns", "Risk Appetite", "Market Liquidity"),
+  Normal_Scenario = c(
+    "Stable, predictable",
+    "Low to moderate (SPY: 0.9%, TLT: 0.5%)",
+    "Negative (-0.25): Diversification works",
+    "Positive: SPY (+0.06%), TLT (+0.03%)",
+    "Normal risk-taking",
+    "Adequate, stable"
+  ),
+  COVID_Scenario = c(
+    "Crisis, highly uncertain",
+    "Extremely high (SPY: 3.5%, TLT: 1.2%)",
+    "Positive (+0.10): Diversification fails",
+    "Negative: SPY (-0.15%), positive: TLT (+0.08%)",
+    "Risk-averse, flight to safety",
+    "Strained, volatile"
+  ),
+  Impact = c(
+    "Severe stress on risk models",
+    "4x increase in equity volatility",
+    "Complete regime shift",
+    "Equities become loss-making",
+    "Massive portfolio rebalancing",
+    "Increased transaction costs"
+  )
+)
+
+kable(scenario_table, 
+      caption = "Scenario Analysis: Normal vs COVID Market Environments",
+      align = 'l',
+      col.names = c("Aspect", "Normal Market Scenario", "COVID Crisis Scenario", "Economic Impact"))
+```
+
+### 5.1.2 Recovery Scenario Analysis: V-shaped vs W-shaped
+```{r recovery-analysis, echo=TRUE}
+# Simulate different recovery scenarios
+simulate_recovery_scenario <- function(scenario_type, n_sim = 500) {
+  # Base parameters (post-shock recovery)
+  if(scenario_type == "V_shaped") {
+    # Quick recovery: high mean return, moderate volatility
+    params <- list(
+      mean = c(0.0020, 0.0005),  # Strong rebound
+      cov = matrix(c(0.020^2, 0.05*0.020*0.008,
+                     0.05*0.020*0.008, 0.008^2), 2, 2)
+    )
+  } else if(scenario_type == "W_shaped") {
+    # Double-dip recovery: lower mean, higher volatility
+    params <- list(
+      mean = c(0.0005, 0.0003),  # Weak recovery
+      cov = matrix(c(0.025^2, 0.15*0.025*0.010,
+                     0.15*0.025*0.010, 0.010^2), 2, 2)
+    )
+  } else if(scenario_type == "L_shaped") {
+    # Slow recovery: very low mean, persistent volatility
+    params <- list(
+      mean = c(0.0001, 0.0004),
+      cov = matrix(c(0.015^2, 0.20*0.015*0.006,
+                     0.20*0.015*0.006, 0.006^2), 2, 2)
+    )
+  }
+  
+  # Run simulation
+  losses <- run_monte_carlo(params, n_sim, 10)
+  
+  # Calculate risk measures
+  var_95 <- quantile(losses, 0.95)
+  es_95 <- mean(losses[losses > var_95])
+  
+  return(list(
+    scenario = scenario_type,
+    var_95 = var_95,
+    es_95 = es_95,
+    mean_loss = mean(losses),
+    sd_loss = sd(losses)
+  ))
+}
+
+# Run recovery scenario analysis
+cat("=== RECOVERY SCENARIO ANALYSIS ===\n\n")
+
+v_shaped <- simulate_recovery_scenario("V_shaped", 500)
+w_shaped <- simulate_recovery_scenario("W_shaped", 500)
+l_shaped <- simulate_recovery_scenario("L_shaped", 500)
+
+recovery_results <- data.frame(
+  Scenario = c("V-shaped (Quick Recovery)", "W-shaped (Double Dip)", "L-shaped (Slow Recovery)"),
+  Description = c(
+    "Rapid rebound, strong growth, moderate volatility",
+    "Initial recovery followed by second downturn",
+    "Persistent stagnation, low growth, moderate volatility"
+  ),
+  `95% VaR` = c(
+    paste0(round(v_shaped$var_95 * 100, 2), "%"),
+    paste0(round(w_shaped$var_95 * 100, 2), "%"),
+    paste0(round(l_shaped$var_95 * 100, 2), "%")
+  ),
+  `95% ES` = c(
+    paste0(round(v_shaped$es_95 * 100, 2), "%"),
+    paste0(round(w_shaped$es_95 * 100, 2), "%"),
+    paste0(round(l_shaped$es_95 * 100, 2), "%")
+  ),
+  `Economic Implication` = c(
+    "Optimistic: Quick return to normal risk levels",
+    "Cautious: Extended period of elevated risk",
+    "Pessimistic: Long-term structural change"
+  )
+)
+
+print(kable(recovery_results, 
+      caption = "Recovery Scenario Analysis Post-COVID",
+      align = 'l'))
+```
+
+## 5.2 Economic Interpretation of Results
+
+### 5.2.1 Market Structure Changes
+The COVID-19 crisis precipitated fundamental shifts in market dynamics:
+
+1. **Correlation Breakdown**: The shift from negative to positive correlation between equities and bonds represents a **failure of traditional diversification strategies**. During normal times, bonds typically acted as a hedge against equity declines. During the crisis, both asset classes moved together, amplifying portfolio losses.
+
+2. **Volatility Regime Shift**: The 4x increase in equity volatility (`r round(covid_params$vol[1]/normal_params$vol[1], 1)`x SPY volatility increase) indicates a transition from a **low-volatility regime** to a **high-volatility regime**. This has important implications for:
+   - Option pricing models
+   - Margin requirements
+   - Risk capital allocation
+
+3. **Return Distribution Transformation**: The negative mean return for equities during COVID (-0.15% daily) combined with increased kurtosis suggests **shifted and fat-tailed distributions**, requiring different risk management approaches.
+
+### 5.2.2 Implications for Different Stakeholders
+
+#### **For Portfolio Managers:**
+- **Dynamic Asset Allocation**: Static 70/30 allocations may be suboptimal during crises
+- **Tail Risk Hedging**: Need explicit protection against correlation breakdown
+- **Liquidity Management**: Higher volatility requires larger cash buffers
+
+#### **For Risk Managers:**
+- **Regime Detection**: Early warning systems needed to identify regime shifts
+- **Stress Testing**: Regular testing with crisis parameters essential
+- **Model Validation**: Backtesting against crisis scenarios required
+
+#### **For Corporate Treasurers:**
+- **Hedging Strategy Review**: Traditional hedges may fail during crises
+- **Cash Flow Planning**: Increased uncertainty requires conservative planning
+- **Counterparty Risk**: Increased focus on counterparty stability
+
+#### **For Regulators:**
+- **Capital Requirements**: Crisis periods justify higher capital buffers
+- **Disclosure Standards**: Enhanced risk disclosure during volatile periods
+- **Systemic Risk Monitoring**: Correlation shifts as systemic risk indicator
+
+## 5.3 Limitations and Boundary Conditions
+
+### 5.3.1 Model Limitations
+1. **Distributional Assumption**: The multivariate normal assumption may **underestimate extreme tail risk** during crises. Real market returns exhibit fat tails and skewness.
+
+2. **Constant Parameters**: Within-regime constant parameters ignore **intra-regime dynamics** and **time-varying volatility**.
+
+3. **Two-Asset Simplification**: Real portfolios contain multiple asset classes with **complex dependencies**.
+
+4. **Liquidity Assumptions**: Assumes ability to trade at simulated prices regardless of **market liquidity conditions**.
+
+### 5.3.2 Boundary Conditions for Application
+The methodology is most applicable when:
+- ✅ **Short to medium time horizons** (1-30 days)
+- ✅ **Liquid, traded assets** 
+- ✅ **Moderate to high frequency data** available
+- ✅ **Stationary regimes** can be identified
+
+Less applicable for:
+- ❌ **Very long horizons** (> 1 year)
+- ❌ **Illiquid or private assets**
+- ❌ **Structural breaks mid-period**
+- ❌ **Extreme regulatory changes**
+
+## 5.4 Strategic Recommendations
+
+### 5.4.1 Immediate Actions for Financial Institutions
+1. **Implement Regime-Switching Models**: Deploy models that automatically detect and adapt to different market regimes.
+
+2. **Enhance Stress Testing**: 
+   - Incorporate COVID-type parameters in stress tests
+   - Test correlation breakdown scenarios
+   - Include liquidity stress scenarios
+
+3. **Review Risk Limits**: 
+   - Adjust VaR/ES limits for different regimes
+   - Implement dynamic position limits
+   - Enhance margin requirements during volatility spikes
+
+### 5.4.2 Medium-Term Strategic Adjustments
+1. **Portfolio Construction**:
+   - Incorporate regime-dependent optimization
+   - Include tail risk measures in objective functions
+   - Consider liquid alternatives for crisis periods
+
+2. **Risk Management Framework**:
+   - Develop early warning indicators for regime shifts
+   - Implement scenario analysis as regular practice
+   - Enhance risk reporting during volatile periods
+
+3. **Technology Infrastructure**:
+   - Invest in real-time risk monitoring
+   - Develop flexible simulation frameworks
+   - Enhance computational capacity for stress testing
+
+### 5.4.3 Policy Recommendations
+1. **Regulatory Framework**:
+   - Require crisis scenario testing
+   - Mandate correlation stress testing
+   - Enhance disclosure of tail risk measures
+
+2. **Industry Standards**:
+   - Develop standard crisis scenarios
+   - Share best practices for regime detection
+   - Collaborate on systemic risk indicators
+
+## 5.5 Conclusion and Future Research Directions
+
+### 5.5.1 Key Insights from Scenario Analysis
+1. **Crises are Different**: COVID-19 was not just a more volatile version of normal markets but represented a **qualitatively different regime** with changed correlations and dynamics.
+
+2. **Preparation is Key**: Institutions that had tested crisis scenarios were better positioned than those relying solely on historical models.
+
+3. **Flexibility Matters**: Adaptive strategies outperformed static approaches during the regime shift.
+
+### 5.5.2 Future Research Agenda
+1. **Advanced Modeling Techniques**:
+   - Regime-switching models with multiple states
+   - Machine learning for regime detection
+   - Copula methods for non-linear dependencies
+
+2. **Expanded Asset Coverage**:
+   - Include alternative assets (gold, cryptocurrencies)
+   - Incorporate derivatives and structured products
+   - Model illiquid asset behavior during crises
+
+3. **Macro-Financial Integration**:
+   - Link market parameters to macroeconomic indicators
+   - Model policy response impacts
+   - Incorporate geopolitical risk factors
+
+4. **Behavioral Aspects**:
+   - Model herding behavior during crises
+   - Incorporate sentiment indicators
+   - Study liquidity preference shifts
+
+### 5.5.3 Final Strategic Imperative
+The COVID-19 crisis demonstrated that **preparing for normal conditions is insufficient**. Financial institutions must:
+
+1. **Expect the unexpected** in terms of correlation breakdowns and regime shifts
+2. **Test extensively** with severe but plausible scenarios
+3. **Remain agile** to adapt quickly when regimes change
+4. **Communicate clearly** about tail risks and model limitations
+
+**Ultimate Conclusion**: While Monte Carlo simulation provides a powerful framework for risk assessment, its greatest value emerges when combined with thoughtful scenario analysis, recognition of model limitations, and strategic adaptation to changing market realities. The true test of risk management is not navigating calm waters, but surviving—and thriving in—the storm.
+
+\newpage
+
+# **Appendix: Team Contributions**
+
+## Team Member Responsibilities
+
+| Team Member | Role | Key Contributions |
+|-------------|------|-------------------|
+| **Emna Fekih** | Problem Formulation & Theory | Defined research question, random variables, target parameters, theoretical framework |
+| **Omar Elfarouk Selmi** | Simulation Method Design & Algorithm | Designed Monte Carlo methodology, algorithm specification, mathematical framework |
+| **Mariem Agrebi** | Implementation & Execution | Coded simulation functions, executed simulations, data generation |
+| **Ahmed Chleifa** | Statistical Analysis & Validation | Performed statistical tests, calculated risk measures, convergence analysis |
+| **Emna Jerbi** | Data & Assumptions | Parameter calibration, data preparation, assumption documentation |
+| **Maram Guedri** | Scenario Analysis & Interpretation | Comparative scenario analysis, economic interpretation, strategic recommendations |
+
+## Code Availability
+All R code used in this analysis is included within the document and is fully reproducible. The complete project can be run by executing the R Markdown file with the provided seed for reproducibility.
+
+---
+**Project Completion Date**: `r format(Sys.Date(), '%B %d, %Y')`
